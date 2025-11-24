@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>探究與實作操作考</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            text-align: center;
+            padding: 20px;
+            background-color: #222; /* 深色背景，讓數字更顯眼 */
+            color: white;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+        .container {
+            background: #333;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            width: 90%;
+            max-width: 450px;
+        }
+        h1 { margin-top: 0; font-size: 1.5rem; color: #ffca28; }
+        
+        /* 倒數計時大數字 */
+        #countdownDisplay {
+            font-size: 8rem;
+            font-weight: bold;
+            margin: 20px 0;
+            color: #00e676; /* 預設綠色 */
+            line-height: 1;
+            font-variant-numeric: tabular-nums; /* 防止數字跳動 */
+            text-shadow: 0 0 20px rgba(0, 230, 118, 0.4);
+        }
+
+        /* 輸入框區域 */
+        .settings {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 20px;
+            text-align: left;
+        }
+        .input-group {
+            flex: 1;
+        }
+        label { display: block; font-size: 0.9rem; margin-bottom: 5px; color: #bbb; }
+        input[type="number"] {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #555;
+            background: #444;
+            color: white;
+            border-radius: 5px;
+            font-size: 1.1rem;
+            box-sizing: border-box;
+        }
+
+        /* 按鈕區域 */
+        .buttons {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+        button {
+            padding: 15px;
+            font-size: 1.1rem;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: transform 0.1s, opacity 0.2s;
+        }
+        button:active { transform: scale(0.98); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        
+        #startButton { background-color: #29b6f6; color: #000; }
+        #stopButton { background-color: #ef5350; color: white; }
+        #testSoundButton { 
+            grid-column: span 2; 
+            background-color: #555; 
+            color: #fff; 
+            font-size: 0.9rem;
+            margin-top: 10px;
+            padding: 8px;
+        }
+
+        /* 狀態文字 */
+        #status {
+            margin-top: 20px;
+            font-size: 1rem;
+            min-height: 1.5em;
+        }
+
+        /* 響鈴時的動畫效果 */
+        .ringing {
+            animation: blink 0.5s infinite alternate;
+            color: #ff5252 !important; /* 紅色 */
+            text-shadow: 0 0 30px rgba(255, 82, 82, 0.8) !important;
+        }
+        @keyframes blink {
+            from { opacity: 1; }
+            to { opacity: 0.3; }
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>⏱️探究與實作操作考</h1>
+
+    <div id="countdownDisplay">00</div>
+
+    <div class="settings">
+        <div class="input-group">
+            <label>倒數秒數 (間隔)</label>
+            <input type="number" id="intervalInput" value="30" min="1">
+        </div>
+        <div class="input-group">
+            <label>響鈴長度 (秒)</label>
+            <input type="number" id="durationInput" value="1" min="0.5" step="0.5">
+        </div>
+    </div>
+
+    <div class="buttons">
+        <button id="startButton">開始計時</button>
+        <button id="stopButton" disabled>停止</button>
+        <button id="testSoundButton">🔊 測試聲音 (請先點此確認)</button>
+    </div>
+
+    <p id="status">準備就緒</p>
+</div>
+
+<script>
+    // 獲取 DOM 元素
+    const countdownDisplay = document.getElementById('countdownDisplay');
+    const intervalInput = document.getElementById('intervalInput');
+    const durationInput = document.getElementById('durationInput');
+    const startButton = document.getElementById('startButton');
+    const stopButton = document.getElementById('stopButton');
+    const testSoundButton = document.getElementById('testSoundButton');
+    const statusText = document.getElementById('status');
+
+    let countdownTimer = null;
+    let currentCount = 0;
+    let audioCtx = null; // Web Audio API Context
+    let currentOscillator = null; // 當前的發聲源
+
+    // 初始化顯示
+    countdownDisplay.textContent = intervalInput.value;
+
+    // --- 音效處理 (使用 Web Audio API) ---
+    // 這種方式產生的聲音是電腦即時運算的，保證能發出聲音
+    function initAudioContext() {
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        // 瀏覽器通常需要使用者互動才能啟動 AudioContext
+        if (audioCtx.state === 'suspended') {
+            audioCtx.resume();
+        }
+    }
+
+    function playBeep(durationSeconds) {
+        initAudioContext(); // 確保 AudioContext 已啟動
+
+        // 停止之前的聲音（如果有）
+        if (currentOscillator) {
+            try { currentOscillator.stop(); } catch(e){}
+        }
+
+        // 建立振盪器 (發聲源)
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        // 設定聲音類型 (sine: 圓潤, square: 刺耳, sawtooth: 電玩風)
+        oscillator.type = 'square'; 
+        // 設定頻率 (Hz)
+        oscillator.frequency.setValueAtTime(440, audioCtx.currentTime); // A4 音
+        oscillator.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.1); // 稍微變調讓聲音明顯
+
+        // 設定音量 (避免爆音，並做漸入漸出)
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+        gainNode.gain.linearRampToValueAtTime(0.5, audioCtx.currentTime + 0.1);
+        gainNode.gain.linearRampToValueAtTime(0.1, audioCtx.currentTime + durationSeconds);
+
+        // 連接節點: 振盪器 -> 音量 -> 喇叭
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        // 開始與停止
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + durationSeconds);
+        
+        currentOscillator = oscillator;
+    }
+
+    // --- 計時器邏輯 ---
+
+    function startTimer() {
+        // 強制初始化音效引擎 (解決瀏覽器阻擋自動播放)
+        initAudioContext();
+
+        const interval = parseInt(intervalInput.value);
+        const duration = parseFloat(durationInput.value);
+
+        if (isNaN(interval) || interval <= 0) return alert("請輸入正確的間隔秒數");
+
+        // 鎖定按鈕
+        startButton.disabled = true;
+        stopButton.disabled = false;
+        intervalInput.disabled = true;
+        durationInput.disabled = true;
+
+        statusText.textContent = "計時中...";
+        currentCount = interval;
+        updateDisplay(currentCount);
+
+        // 清除舊的計時器
+        if (countdownTimer) clearInterval(countdownTimer);
+
+        // 啟動倒數 (每秒執行一次)
+        countdownTimer = setInterval(() => {
+            currentCount--;
+            updateDisplay(currentCount);
+
+            if (currentCount <= 0) {
+                // 倒數結束：響鈴
+                triggerAlarm(duration);
+                // 重置倒數
+                currentCount = interval;
+                // 注意：這裡我設計為「響鈴的同時，下一次倒數已經開始」。
+                // 如果您希望「響鈴結束後才開始倒數」，邏輯會稍有不同。
+                // 目前的設計是為了保持精準的30秒間隔。
+                updateDisplay(currentCount); 
+            }
+        }, 1000);
+    }
+
+    function stopTimer() {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+        
+        // 停止聲音
+        if (currentOscillator) {
+            try { currentOscillator.stop(); } catch(e){}
+        }
+        
+        // 恢復 UI 狀態
+        countdownDisplay.classList.remove('ringing');
+        startButton.disabled = false;
+        stopButton.disabled = true;
+        intervalInput.disabled = false;
+        durationInput.disabled = false;
+        
+        statusText.textContent = "已停止";
+        
+        // 重置顯示為設定值
+        countdownDisplay.textContent = intervalInput.value;
+    }
+
+    function triggerAlarm(duration) {
+        // 視覺效果
+        statusText.textContent = "🔔 鈴聲響起！";
+        countdownDisplay.classList.add('ringing');
+        
+        // 聽覺效果
+        playBeep(duration);
+
+        // 鈴聲時間結束後移除視覺特效
+        setTimeout(() => {
+            if(countdownTimer) { // 只有在還沒按停止的情況下才恢復文字
+                statusText.textContent = "計時中...";
+                countdownDisplay.classList.remove('ringing');
+            }
+        }, duration * 1000);
+    }
+
+    function updateDisplay(num) {
+        // 補零 (例如 9 變成 09)
+        countdownDisplay.textContent = num < 10 ? '0' + num : num;
+    }
+
+    // --- 事件綁定 ---
+    startButton.addEventListener('click', startTimer);
+    stopButton.addEventListener('click', stopTimer);
+    
+    // 測試聲音按鈕：讓使用者確認音量
+    testSoundButton.addEventListener('click', () => {
+        statusText.textContent = "測試聲音中...";
+        playBeep(1); // 測試響 1 秒
+    });
+
+    // 當輸入框改變時，更新顯示的初始值
+    intervalInput.addEventListener('change', () => {
+        if (!startButton.disabled) {
+            countdownDisplay.textContent = intervalInput.value;
+        }
+    });
+
+</script>
+
+</body>
+</html>
